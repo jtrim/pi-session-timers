@@ -1,0 +1,14 @@
+{
+  "name": "pi-session-timers",
+  "version": "0.1.0",
+  "description": "Pi extension providing an in-session timer: it wakes the session that set it and nothing else",
+  "private": true,
+  "type": "module",
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "typebox": "*"
+  },
+  "pi": {
+    "extensions": ["./index.ts"]
+  }
+}
