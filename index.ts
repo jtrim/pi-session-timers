@@ -19,7 +19,7 @@
  * would leak one session's timers into another's listing.
  */
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
 /** setTimeout overflows above this and fires immediately. */
@@ -75,12 +75,86 @@ function formatDuration(ms: number): string {
   return parts.join("");
 }
 
+/**
+ * Countdown text for the live display, deliberately coarser than the exact
+ * duration: seconds below a minute, whole minutes below an hour, hours and
+ * minutes above it. A countdown that prints seconds forever would redraw a
+ * ninety-minute timer 5,400 times to show a number nobody reads.
+ */
+function formatCoarse(ms: number): string {
+  if (ms < 60_000) return `${Math.max(1, Math.round(ms / 1000))}s`;
+  if (ms < 3_600_000) return `${Math.round(ms / 60_000)}m`;
+  const hours = Math.floor(ms / 3_600_000);
+  const minutes = Math.round((ms % 3_600_000) / 60_000);
+  return minutes ? `${hours}h${String(minutes).padStart(2, "0")}m` : `${hours}h`;
+}
+
 function formatClock(epochMs: number): string {
   return new Date(epochMs).toLocaleTimeString([], { hour12: false });
 }
 
 export default function (pi: ExtensionAPI) {
   const timers = new Map<string, Timer>();
+
+  /**
+   * The UI handle is captured from the first tool call rather than assumed: the
+   * extension has no session context at load time, and in print mode there is no
+   * UI to draw. Both `setStatus` and `setWidget` are no-ops there.
+   */
+  let ui: ExtensionUIContext | undefined;
+  let ticker: NodeJS.Timeout | undefined;
+  /** Last drawn text, so an unchanged second costs nothing. */
+  let lastDrawn = "";
+
+  /**
+   * Redraw the footer summary and the pending-timer widget. Called on every
+   * change and once a second while anything is pending, because the thing worth
+   * showing is the time remaining.
+   *
+   * Re-rendering is skipped when the text has not changed. A ninety-minute timer
+   * prints minutes, so it redraws once a minute rather than 5,400 times, and only
+   * the last minute ticks per second.
+   */
+  function refresh(): void {
+    if (!ui) return;
+
+    if (timers.size === 0) {
+      if (lastDrawn !== "") {
+        ui.setStatus("timers", undefined);
+        ui.setWidget("timers", undefined);
+        lastDrawn = "";
+      }
+      if (ticker) {
+        clearInterval(ticker);
+        ticker = undefined;
+      }
+      return;
+    }
+
+    const now = Date.now();
+    const ordered = [...timers.values()].sort((a, b) => a.dueAt - b.dueAt);
+    const status = `\u23f1 ${ordered.length} pending \u00b7 next ${formatCoarse(ordered[0].dueAt - now)}`;
+
+    const rows = ordered.slice(0, 3).map((timer) => {
+      // The id is for cancelling, which the agent does with the tool; a reader
+      // looking at the drawer wants the name and how long is left.
+      const name = timer.name.length > 18 ? `${timer.name.slice(0, 17)}\u2026` : timer.name;
+      return `${name.padEnd(20)}${formatCoarse(Math.max(timer.dueAt - now, 0))}`;
+    });
+    if (ordered.length > rows.length) rows.push(`\u2026 ${ordered.length - rows.length} more queued`);
+
+    const drawn = `${status}\n${rows.join("\n")}`;
+    if (drawn !== lastDrawn) {
+      ui.setStatus("timers", status);
+      ui.setWidget("timers", rows, { placement: "aboveEditor" });
+      lastDrawn = drawn;
+    }
+
+    if (!ticker) {
+      ticker = setInterval(refresh, 1000);
+      ticker.unref?.();
+    }
+  }
 
   /**
    * Arm one timer. Long intervals are re-armed in slices because setTimeout
@@ -94,6 +168,8 @@ export default function (pi: ExtensionAPI) {
         return;
       }
       timers.delete(timer.id);
+      if (timer.handle) clearTimeout(timer.handle);
+      refresh();
       pi.sendMessage(
         {
           customType: "timer",
@@ -138,8 +214,11 @@ export default function (pi: ExtensionAPI) {
       id: Type.Optional(Type.String({ description: "Timer id, from list. Needs action: cancel." })),
     }),
 
-    async execute(_toolCallId, params) {
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       const action = params.action;
+      // Every tool call is a chance to pick up the UI handle; the first one is
+      // enough, and print mode has none.
+      ui = ctx?.ui ?? ui;
 
       if (action === "list") {
         if (timers.size === 0) {
@@ -170,6 +249,7 @@ export default function (pi: ExtensionAPI) {
         }
         clearTimeout(timer.handle);
         timers.delete(id);
+        refresh();
         return { content: [{ type: "text" as const, text: `Cancelled ${id} ("${timer.name}").` }] };
       }
 
@@ -232,6 +312,7 @@ export default function (pi: ExtensionAPI) {
       };
       timers.set(id, timer);
       arm(timer);
+      refresh();
 
       return {
         content: [

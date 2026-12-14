@@ -42,6 +42,23 @@ When a timer fires, the session receives a message naming the timer and what it
 was for, and the turn resumes. Timers are `unref`'d, so a pending timer never
 keeps a `pi -p` run alive.
 
+## Status display
+
+While anything is pending, the footer shows a summary — `⏱ 2 pending · next 4m` —
+and a drawer above the editor lists the three timers that will fire soonest, each
+with its name and the time remaining. If more than three are queued, a final row
+counts the rest; the footer always reports the true total.
+
+The drawer never shows ids. An id is what `cancel` needs and what `list` returns,
+but it is not information a reader wants, and it costs the width the name needs.
+Names longer than 18 characters are truncated in the drawer and shown in full in
+the tool result and the message that fires.
+
+The countdown is deliberately coarse: seconds below a minute, whole minutes below
+an hour, hours and minutes above it. A countdown that printed seconds forever
+would redraw a ninety-minute timer 5,400 times to show a number nobody reads, so
+the display is only redrawn when its text changes.
+
 ## Install
 
 ```sh
@@ -55,4 +72,5 @@ No configuration, no state directory, no daemon, no environment variables.
 - `index.ts` — the extension
 - `run.mjs` — local harness that loads the extension with a fake `pi` so the tool
   can be exercised without a model: `node run.mjs --wait`,
+  `node run.mjs many` for more timers than the drawer shows,
   `node run.mjs bad "5 minutes"`, or `node run.mjs at 2026-12-14T09:00:00Z`

@@ -12,6 +12,19 @@
 const { default: extension } = await import("./index.ts");
 
 const messages = [];
+const fakeUi = {
+  setStatus(key, text) {
+    console.log(`  [status] ${key} = ${text === undefined ? "(cleared)" : JSON.stringify(text)}`);
+  },
+  setWidget(key, content, options) {
+    if (content === undefined) {
+      console.log(`  [widget] ${key} cleared`);
+      return;
+    }
+    console.log(`  [widget] ${key} ${options?.placement ?? "aboveEditor"}:`);
+    for (const line of content) console.log(`           | ${line}`);
+  },
+};
 let woke;
 const fired = new Promise((resolve) => {
   woke = resolve;
@@ -32,7 +45,10 @@ extension(pi);
 if (!pi.tool) throw new Error("extension registered no tool");
 
 const run = async (args) => {
-  const result = await pi.tool.execute("call", args, undefined, undefined, { cwd: process.cwd() });
+  const result = await pi.tool.execute("call", args, undefined, undefined, {
+    cwd: process.cwd(),
+    ui: fakeUi,
+  });
   const text = result.content.map((part) => part.text).join("\n");
   console.log(`${JSON.stringify(args)}\n  -> ${result.isError ? "ERROR " : ""}${text}`);
   return text;
@@ -46,6 +62,18 @@ if (argv[0] === "bad" || argv[0] === "at" || argv[0] === "cancel") {
   if (argv[0] === "cancel") await run({ action: "cancel", id: argv[1] });
   await run({ action: "list" });
   process.exitCode = 0;
+} else if (argv[0] === "many") {
+  // More timers than the drawer shows, and set in descending order so that
+  // correct output proves the sort rather than the insertion order.
+  for (const [seconds, name] of [
+    [5, "five"],
+    [4, "four"],
+    [3, "three"],
+    [2, "two"],
+    [1, "one"],
+  ]) {
+    await run({ action: "set", after: `${seconds}s`, name });
+  }
 } else {
   await run({ action: "list" });
   await run({ action: "set", after: "2s", name: "short one" });
